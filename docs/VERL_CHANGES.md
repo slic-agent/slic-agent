@@ -31,8 +31,9 @@
 - `verl/workers/rollout/vllm_rollout/vllm_rollout_spmd.py`
 - `verl/workers/sharding_manager/fsdp_vllm.py`
 
-## Added (15)
+## Added (16)
 
+- `verl/models/transformers/qwen3_5_packing.py`
 - `verl/trainer/config/env_evaluation.yaml`
 - `verl/trainer/main_env_eval.py`
 - `verl/utils/chat_template.py`

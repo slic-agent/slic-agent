@@ -1171,6 +1171,7 @@ class RayPPOTrainer:
             "seq-mean-token-mean",
             "seq-mean-token-sum-norm",
             "minibatch-token-mean",
+            "minibatch-seq-mean",
         ], f"Invalid loss_agg_mode: {config.actor_rollout_ref.actor.loss_agg_mode}"
 
         if config.algorithm.use_kl_in_reward and config.actor_rollout_ref.actor.use_kl_loss:
@@ -2616,7 +2617,8 @@ class RayPPOTrainer:
                         entropys = old_log_prob.batch["entropys"]
                         response_masks = batch.batch["response_mask"]
                         loss_agg_mode = self.config.actor_rollout_ref.actor.loss_agg_mode
-                        policy_entropy = agg_loss(loss_mat=entropys, loss_mask=response_masks, loss_agg_mode=loss_agg_mode)
+                        _metric_mode = "token-mean" if str(loss_agg_mode).startswith("minibatch-") else loss_agg_mode
+                        policy_entropy = agg_loss(loss_mat=entropys, loss_mask=response_masks, loss_agg_mode=_metric_mode)
                         old_log_prob_metrics = {
                             "actor/policy_entropy": policy_entropy.detach().item(),
                         }

@@ -69,9 +69,15 @@ class DataParallelPPOActor(BasePPOActor):
 
         self.use_remove_padding = self.config.get("use_remove_padding", False)
         print(f"Actor use_remove_padding={self.use_remove_padding}")
-        # Qwen3.5: padding removal is only valid without cross-sequence packing (see monkey_patch.apply_monkey_patch)
+        # Qwen3.5 padding-removal mode (packed by default; see monkey_patch.check_qwen35_training_mode)
         _mt = getattr(getattr(actor_module, "config", None), "model_type", "")
-        self._single_seq_rmpad = bool(self.use_remove_padding) and _mt in ("qwen3_5", "qwen3_5_text")
+        _is_q35 = bool(self.use_remove_padding) and _mt in ("qwen3_5", "qwen3_5_text")
+        # Packed: several sequences per row, boundaries passed to every layer (verl/models/transformers/qwen3_5_packing.py).
+        # CIRCUIT_QWEN35_SINGLE_SEQ_RMPAD=1 keeps one sequence per micro-batch.
+        self._packed_rmpad = _is_q35 and os.environ.get("CIRCUIT_QWEN35_SINGLE_SEQ_RMPAD", "0") != "1"
+        self._single_seq_rmpad = _is_q35 and not self._packed_rmpad
+        if self._packed_rmpad:
+            print("[dp_actor] Qwen3.5 packed padding removal: boundaries passed as cu_seq_lens_q/k + max_length_q/k")
         # padded path only: cut the common left-padding margin of each micro-batch (CIRCUIT_TRIM_LEFT_PADDING=1)
         self._trim_left_padding = (not self.use_remove_padding) and os.environ.get("CIRCUIT_TRIM_LEFT_PADDING", "0") == "1"
         if self._trim_left_padding:
@@ -112,9 +118,10 @@ class DataParallelPPOActor(BasePPOActor):
 
             if self.use_remove_padding:
                 if self._single_seq_rmpad and batch_size != 1:
-                    raise RuntimeError(f"Qwen3.5 padding removal requires one sequence per micro-batch (got {batch_size}); "
-                                       "set ppo/log_prob micro_batch_size_per_gpu=1 and use_dynamic_bsz=false — packing is unsupported.")
-                input_ids_rmpad, indices, *_ = unpad_input(input_ids.unsqueeze(-1), attention_mask)  # input_ids_rmpad (total_nnz, ...)
+                    raise RuntimeError(f"Qwen3.5 single-sequence padding removal (CIRCUIT_QWEN35_SINGLE_SEQ_RMPAD=1) requires one sequence per "
+                                       f"micro-batch (got {batch_size}); set micro_batch_size_per_gpu=1 / use_dynamic_bsz=false, or unset the "
+                                       "flag to use packed padding removal (the default).")
+                input_ids_rmpad, indices, cu_seqlens_rmpad, max_seqlen_rmpad, *_ = unpad_input(input_ids.unsqueeze(-1), attention_mask)  # input_ids_rmpad (total_nnz, ...)
                 input_ids_rmpad = input_ids_rmpad.transpose(0, 1)  # (1, total_nnz)
 
                 # unpad the position_ids to align the rotary
@@ -154,6 +161,11 @@ class DataParallelPPOActor(BasePPOActor):
                 extra_args = {}
                 if self.use_fused_kernels:
                     extra_args["temperature"] = temperature
+                if self._packed_rmpad:
+                    if self.use_ulysses_sp:
+                        raise RuntimeError("Qwen3.5 packed padding removal does not support Ulysses sequence parallelism")
+                    from verl.models.transformers.qwen3_5_packing import packed_forward_kwargs
+                    extra_args.update(packed_forward_kwargs(cu_seqlens_rmpad, max_seqlen_rmpad))
 
                 output = self.actor_module(
                     input_ids=input_ids_rmpad,
@@ -380,7 +392,14 @@ class DataParallelPPOActor(BasePPOActor):
                 self.actor_optimizer.zero_grad()
 
                 minibatch_token_mean = self.config.loss_agg_mode == "minibatch-token-mean"
+                minibatch_seq_mean = self.config.loss_agg_mode == "minibatch-seq-mean"
                 mini_batch_tokens = None
+                mini_batch_rows = None
+                if minibatch_seq_mean:
+                    # row count of the whole (per-rank) mini-batch: agg_loss returns the SUM of per-row token-means and every
+                    # micro-batch loss is divided by this, so the step equals micro-batch-1 "token-mean" for any micro split.
+                    _mb = mini_batch.batch if isinstance(mini_batch, DataProto) else mini_batch
+                    mini_batch_rows = float(_mb["responses"].size(0))
                 if minibatch_token_mean:
                     # token count of the whole (per-rank) mini-batch: agg_loss returns micro-batch token SUMS in this mode
                     # and every micro-batch loss is divided by this, so the accumulated gradient is the mini-batch token-mean.
@@ -463,6 +482,8 @@ class DataParallelPPOActor(BasePPOActor):
 
                     if minibatch_token_mean:
                         loss = policy_loss / mini_batch_tokens
+                    elif minibatch_seq_mean:
+                        loss = policy_loss / mini_batch_rows
                     elif self.config.use_dynamic_bsz:
                         # relative to the dynamic bsz
                         loss = policy_loss * (len(data) / self.config.ppo_mini_batch_size)
@@ -471,7 +492,10 @@ class DataParallelPPOActor(BasePPOActor):
                     loss.backward()
 
                     data = {
-                        "actor/pg_loss": pg_loss.detach().item(),
+                        # logged metric only (the gradient above is unaffected): under minibatch-seq-mean pg_loss is the SUM of this
+                        # micro-batch's per-response losses, so it is divided by the micro-batch's response count to log their average,
+                        # on the same scale as runs with one response per micro-batch
+                        "actor/pg_loss": pg_loss.detach().item() / (responses.size(0) if minibatch_seq_mean else 1),
                         "actor/pg_clipfrac": pg_clipfrac.detach().item(),
                         "actor/ppo_kl": ppo_kl.detach().item(),
                         "actor/pg_clipfrac_lower": pg_clipfrac_lower.detach().item(),

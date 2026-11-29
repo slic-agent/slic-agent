@@ -701,6 +701,15 @@ def agg_loss(loss_mat: torch.Tensor, loss_mask: torch.Tensor, loss_agg_mode: str
         valid = seq_tokens > 0
         seq_losses = torch.sum(loss_mat * loss_mask, dim=-1) / seq_tokens.clamp(min=1)  # token-mean per valid row
         loss = seq_losses[valid].mean() if bool(valid.any()) else seq_losses.sum() * 0.0  # seq-mean over valid rows
+    elif loss_agg_mode == "minibatch-seq-mean":
+        # For packed / dynamic-bsz training: SUM over this micro-batch of each row's token-mean; dp_actor.update_policy
+        # divides by the ROW count of the whole mini-batch, so the optimizer step equals plain "token-mean" with
+        # ppo_micro_batch_size_per_gpu=1 (= every Qwen3.5 arm before packing: one response per micro-batch, its token-mean,
+        # / gradient_accumulation) however the mini-batch is split (dynamic bsz / packing). Rows without loss-mask tokens
+        # (e.g. mask_pad filler rows) contribute 0 and stay in the denominator, exactly as in that old path (masked_mean's
+        # +1e-8 made such a row's token-mean 0, and gradient_accumulation counted it).
+        seq_tokens = torch.sum(loss_mask, dim=-1)
+        loss = (torch.sum(loss_mat * loss_mask, dim=-1) / seq_tokens.clamp(min=1)).sum()
     elif loss_agg_mode == "minibatch-token-mean":
         # Token sum; dp_actor.update_policy divides by the mini-batch token count, giving the mini-batch token-mean
         # (DAPO / Dr. GRPO: per-token weight A, not A/L) however it is split into micro-batches. Plain "token-mean"

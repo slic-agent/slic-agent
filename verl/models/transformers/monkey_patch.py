@@ -140,15 +140,30 @@ def patch_vlm_for_ulysses_input_slicing(model_class: type):
 
 
 def check_qwen35_training_mode(config, ulysses_sp_size: int = 1, use_remove_padding: bool = True, use_fused_kernels: bool = False) -> bool:
-    """Validate the Qwen3.5 training mode.
+    """Validate the Qwen3.5 training mode and enable packed padding removal.
 
-    Gated-delta-net blocks ignore sequence boundaries in packed rows, so only single-sequence micro-batches
-    (enforced in dp_actor) may use padding removal. Returns True when that mode is active; raises on any
-    unsupported mode."""
+    Qwen3.5 interleaves full-attention and gated-delta-net (GDN) layers. Packing several sequences into one row is
+    only correct when every layer is told the sequence boundaries; qwen3_5_packing.py provides them (varlen flash
+    attention, the fla delta rule with cu_seqlens, causal_conv1d with seq_idx), and packed padding removal is the
+    default. CIRCUIT_QWEN35_SINGLE_SEQ_RMPAD=1 selects the one-sequence-per-micro-batch path instead (dp_actor
+    enforces batch_size == 1 per forward).
+    Returns True when padding removal (packed or single-sequence) is active; raises on any unsupported mode."""
     if getattr(config, "model_type", None) not in ("qwen3_5", "qwen3_5_text"):
         return False
+    single_seq = os.environ.get("CIRCUIT_QWEN35_SINGLE_SEQ_RMPAD", "0") == "1"
+    # Packed by default; CIRCUIT_QWEN35_SINGLE_SEQ_RMPAD=1 keeps one sequence per micro-batch (runs started before packing set it
+    # explicitly, so their resumes are unchanged). CIRCUIT_QWEN35_PACKED_RMPAD=1 is accepted as an explicit request.
+    packed = use_remove_padding and not single_seq
+    if os.environ.get("CIRCUIT_QWEN35_PACKED_RMPAD", "0") == "1" and single_seq:
+        raise ValueError("CIRCUIT_QWEN35_PACKED_RMPAD and CIRCUIT_QWEN35_SINGLE_SEQ_RMPAD are mutually exclusive")
+    if packed:
+        if ulysses_sp_size != 1 or use_fused_kernels:
+            raise ValueError("Qwen3.5 packed padding removal does not support sequence parallelism or fused kernels")
+        from verl.models.transformers.qwen3_5_packing import install_packed_conv
+        install_packed_conv()
+        return True
     if ulysses_sp_size != 1 or use_fused_kernels:
-        raise ValueError('Qwen3.5 requires non-fused training without sequence parallelism until boundary handling is validated')
+        raise ValueError("Qwen3.5 training does not support sequence parallelism or fused kernels")
     return bool(use_remove_padding)
 
 
@@ -161,7 +176,8 @@ def apply_monkey_patch(
     """Replace _flash_attention_forward to _ulysses_flash_attention_forward"""
     module = sys.modules[model.__module__]
     if check_qwen35_training_mode(model.config, ulysses_sp_size, use_remove_padding, use_fused_kernels):
-        print("[monkey_patch] Qwen3.5 single-sequence padding removal enabled (no cross-sequence packing).")
+        print("[monkey_patch] Qwen3.5 padding removal enabled: " + ("single sequence per micro-batch (CIRCUIT_QWEN35_SINGLE_SEQ_RMPAD=1)."
+              if os.environ.get("CIRCUIT_QWEN35_SINGLE_SEQ_RMPAD", "0") == "1" else "PACKED (boundary-aware, several sequences per row; default)."))
 
     try:
         num_attention_heads, num_key_value_heads = model.config.num_attention_heads, model.config.num_key_value_heads
