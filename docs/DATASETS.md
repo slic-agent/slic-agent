@@ -46,8 +46,9 @@ The environment writes every prompt itself from these fields and the reward pres
 
 ## `hard` (`slic data --family hard`)
 
-Not used in the paper: the same topologies and goal distribution, with one of the four specifications starting far from
-its target.
+Not used in the paper: the same topologies; each goal sets one specification (gain, bandwidth or power) at the level of the best
+5 % of known designs of its topology, and the initial starting point leaves it unmet (about half of the initial starting points
+are invalid designs).
 
 | file                 | rows | content                                         |
 |----------------------|-----:|-------------------------------------------------|
@@ -58,8 +59,8 @@ its target.
 
 ## `diverse_goal` (`slic data --family diverse_goal`)
 
-Evaluation only (the diverse-goal release; models train on `standard/train.parquet`): the same topologies with more distinct goals
-per topology, spread evenly over six difficulty levels. A goal's level (`goal_level`) is the share of a large reference set of
+Evaluation only (models train on `standard/train.parquet`): the same topologies with more distinct goals
+per topology, sampled evenly across six difficulty levels. A goal's level (`goal_level`) is the share of a large reference set of
 simulated designs of its topology that meet it, in six ranges from below 0.1 % (the hardest) to 10 % or more. Configs:
 `configs/eval/diverse_goal_iid.yaml`, `configs/eval/diverse_goal_ood.yaml`.
 

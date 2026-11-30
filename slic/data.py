@@ -4,7 +4,7 @@ family plus `ptm-cards/`). Only the requested folders are fetched.
   slic data --family standard            -> data/standard/{train,validation,test_iid,test_ood}.parquet
   slic data --family hard                -> data/hard/{train,validation,test_iid,test_ood}.parquet
   slic data --family diverse_goal        -> data/diverse_goal/{test_iid,test_ood}.parquet (evaluation only: more goals
-                                            per topology, graded by difficulty; the diverse-goal release)
+                                            per topology, graded by difficulty)
   slic data --family nodes               -> data/nodes/{validation,test_ood}_{22nm,32nm,45nm,90nm,130nm}.parquet
                                             (the standard validation / test_ood tasks rebuilt at the other nodes; needs --cards)
   slic data --cards                      -> circuit/dataset/{22nm_bulk_v2,32nm_HP,45nm_HP,65nm_bulk,90nm_bulk,130nm_bulk}.scs
