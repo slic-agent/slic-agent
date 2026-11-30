@@ -42,6 +42,7 @@ slic train --config configs/train/slic_random.yaml --set model_path=<sft>   # th
 ```bash
 slic data --family standard --family hard   # data/standard, data/hard (docs/DATASETS.md)
 slic data --family nodes --cards            # the 22-130 nm task sets; device model cards -> circuit/dataset/
+slic data --family diverse_goal             # evaluation only: more goals per topology, graded by difficulty
 ```
 
 `slic tasks --spec my_tasks.yaml` turns your own circuits into a task parquet in the released format (`docs/DATASETS.md`).

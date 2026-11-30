@@ -56,6 +56,18 @@ its target.
 | `test_iid.parquet`   |  436 | in-distribution topologies (12 per topology, 40 for the telescopic one) |
 | `test_ood.parquet`   |  280 | held-out topologies (40 per topology)           |
 
+## `diverse_goal` (`slic data --family diverse_goal`)
+
+Evaluation only (the diverse-goal release; models train on `standard/train.parquet`): the same topologies with more distinct goals
+per topology, spread evenly over six difficulty levels. A goal's level (`goal_level`) is the share of a large reference set of
+simulated designs of its topology that meet it, in six ranges from below 0.1 % (the hardest) to 10 % or more. Configs:
+`configs/eval/diverse_goal_iid.yaml`, `configs/eval/diverse_goal_ood.yaml`.
+
+| file                 | rows | content                                         |
+|----------------------|-----:|-------------------------------------------------|
+| `test_iid.parquet`   | 2040 | 34 in-distribution topologies x 60 tasks        |
+| `test_ood.parquet`   |  560 | 7 held-out topologies x 80 tasks                |
+
 ## `nodes` (`slic data --family nodes`, cards: `slic data --cards`)
 
 The standard `validation.parquet` and `test_ood.parquet` rebuilt for 22, 32, 45, 90 and 130 nm: same topologies, goals and
