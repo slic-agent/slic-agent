@@ -4,8 +4,10 @@
 # continuation (random), separate validity / performance advantage normalisation, ngspice. Every configs/train/*.yaml differs from this command only by hydra overrides; `slic train --config` runs the
 # script with the config's checkpoint, task set, run name and GPU count and appends its overrides ("$@" comes last and wins).
 # Outputs: outputs/{checkpoints,train_dumps,sim_workdir}/<trainer.experiment_name>; one best-by-validation and one latest
-# checkpoint are kept (trainer.save_freq=50, the final step is always saved). Qwen3.5 models train with one sequence per
-# micro-batch (verl/models/transformers/monkey_patch.py, check_qwen35_training_mode).
+# checkpoint are kept (trainer.save_freq=50, the final step is always saved). Qwen3.5 models train with several sequences
+# packed per micro-batch (verl/models/transformers/qwen3_5_packing.py): dynamic batch size with up to 48k tokens per GPU (sized
+# for B200 GPUs; the rollout / reference log-prob passes follow the actor's use_dynamic_bsz and ppo_max_token_len_per_gpu) and
+# loss_agg_mode=minibatch-seq-mean, the same per-response mean loss as one sequence per micro-batch.
 cd "$(dirname "$0")/../.." || exit 1
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=slic \
@@ -67,8 +69,9 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.ppo_epochs=1 \
     actor_rollout_ref.actor.ppo_mini_batch_size=256 \
     actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=1 \
-    actor_rollout_ref.actor.use_dynamic_bsz=false \
+    actor_rollout_ref.actor.use_dynamic_bsz=true \
     actor_rollout_ref.actor.ppo_max_token_len_per_gpu=48000 \
+    actor_rollout_ref.actor.loss_agg_mode=minibatch-seq-mean \
     actor_rollout_ref.actor.entropy_coeff=0.0 \
     actor_rollout_ref.actor.use_kl_loss=False \
     actor_rollout_ref.actor.kl_loss_coef=0.0 \
@@ -91,8 +94,6 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.enforce_eager=True \
     actor_rollout_ref.rollout.free_cache_engine=True \
     actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=1 \
-    actor_rollout_ref.rollout.log_prob_use_dynamic_bsz=false \
-    actor_rollout_ref.rollout.log_prob_max_token_len_per_gpu=24000 \
     +actor_rollout_ref.rollout.engine_kwargs.vllm.logprobs_mode=raw_logprobs \
     "+actor_rollout_ref.rollout.engine_kwargs.vllm.limit_mm_per_prompt={image:0,video:0}" \
     actor_rollout_ref.rollout.val_kwargs.temperature=0.7 \
@@ -101,8 +102,6 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.val_kwargs.n=1 \
     actor_rollout_ref.rollout.disable_log_stats=False \
     actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \
-    actor_rollout_ref.ref.log_prob_use_dynamic_bsz=false \
-    actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=24000 \
     actor_rollout_ref.ref.fsdp_config.param_offload=True \
     env.env_name=circuitop/CircuitOpEnv \
     env.seed=42 \
